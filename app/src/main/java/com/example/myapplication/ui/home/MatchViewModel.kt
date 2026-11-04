@@ -14,6 +14,7 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
     private val playerDao = AppDatabase.getDatabase(application).playerDao()
 
     val matches = matchDao.getAllMatchesWithGame().asLiveData()
+    val matchesWithDetails = matchDao.getAllMatchesWithDetails().asLiveData()
     val games = gameDao.getAllGames().asLiveData()
     val players = playerDao.getAllPlayers().asLiveData()
 

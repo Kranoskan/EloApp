@@ -13,4 +13,11 @@
     <string name="hint_search_game">Buscar juego...</string>
     <string name="hint_search_player">Buscar jugador...</string>
     <string name="hint_filter_by_game">Filtrar por juego</string>
+    <string name="title_filter_matches">Filtrar Partidas</string>
+    <string name="hint_game">Juego</string>
+    <string name="hint_player">Jugador</string>
+    <string name="btn_apply_filters">APLICAR FILTROS</string>
+    <string name="btn_clear_filters">LIMPIAR FILTROS</string>
+    <string name="cd_close">Cerrar</string>
+    <string name="cd_filter_matches">Filtrar partidas</string>
 </resources>

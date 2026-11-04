@@ -1,21 +1,30 @@
 package com.example.myapplication.ui.home
 
+import android.app.AlertDialog
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.Button
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.myapplication.R
+import com.example.myapplication.ui.game.Game
 import com.example.myapplication.ui.game.Match
+import com.example.myapplication.ui.game.MatchWithDetails
 import com.example.myapplication.ui.game.MatchWithGame
+import com.example.myapplication.ui.player.Player
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -34,12 +43,22 @@ class HomeFragment : Fragment() {
     private lateinit var tvNoMatchesCalendar: TextView
     private lateinit var rvCalendarMatches: RecyclerView
     private lateinit var ibToggleView: ImageButton
+    private lateinit var ibFilterMatches: ImageButton
     private lateinit var fabAddMatch: FloatingActionButton
 
     private lateinit var matchAdapter: MatchAdapter
     private lateinit var calendarMatchAdapter: MatchAdapter
 
-    private var allMatches: List<MatchWithGame> = emptyList()
+    private var allMatchesWithDetails: List<MatchWithDetails> = emptyList()
+    private var filteredMatchesWithDetails: List<MatchWithDetails> = emptyList()
+    private var filteredMatchesWithGame: List<MatchWithGame> = emptyList()
+
+    private var availableGames: List<Game> = emptyList()
+    private var availablePlayers: List<Player> = emptyList()
+
+    private var selectedFilterGameText: String? = null
+    private var selectedFilterPlayerText: String? = null
+
     private var isCalendarMode = false
 
     private var selectedYear = Calendar.getInstance().get(Calendar.YEAR)
@@ -65,6 +84,7 @@ class HomeFragment : Fragment() {
         tvNoMatchesCalendar = view.findViewById(R.id.tvNoMatchesCalendar)
         rvCalendarMatches = view.findViewById(R.id.rvCalendarMatches)
         ibToggleView = view.findViewById(R.id.ibToggleView)
+        ibFilterMatches = view.findViewById(R.id.ibFilterMatches)
         fabAddMatch = view.findViewById(R.id.fabAddMatch)
         
         matchAdapter = MatchAdapter { match -> navigateToDetail(match) }
@@ -95,6 +115,10 @@ class HomeFragment : Fragment() {
             toggleViewMode()
         }
 
+        ibFilterMatches.setOnClickListener {
+            showFilterDialog()
+        }
+
         ibPrevMonth.setOnClickListener {
             currentCalendarMonth--
             if (currentCalendarMonth < 0) {
@@ -113,13 +137,17 @@ class HomeFragment : Fragment() {
             refreshCalendarMonth()
         }
 
-        viewModel.matches.observe(viewLifecycleOwner) { matches ->
-            allMatches = matches
-            matchAdapter.updateList(matches)
-            if (isCalendarMode) {
-                refreshCalendarMonth()
-                updateCalendarMatches()
-            }
+        viewModel.games.observe(viewLifecycleOwner) { games ->
+            availableGames = games
+        }
+
+        viewModel.players.observe(viewLifecycleOwner) { players ->
+            availablePlayers = players
+        }
+
+        viewModel.matchesWithDetails.observe(viewLifecycleOwner) { matchesDetails ->
+            allMatchesWithDetails = matchesDetails
+            applyFilters()
         }
 
         fabAddMatch.setOnClickListener {
@@ -127,6 +155,105 @@ class HomeFragment : Fragment() {
         }
         
         return view
+    }
+
+    private fun showFilterDialog() {
+        val dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_filter_matches, null)
+        val actvFilterGame = dialogView.findViewById<MaterialAutoCompleteTextView>(R.id.actvFilterGame)
+        val actvFilterPlayer = dialogView.findViewById<MaterialAutoCompleteTextView>(R.id.actvFilterPlayer)
+        val btnApplyFilter = dialogView.findViewById<Button>(R.id.btnApplyFilter)
+        val btnClearFilter = dialogView.findViewById<Button>(R.id.btnClearFilter)
+        val btnClose = dialogView.findViewById<ImageButton>(R.id.btnClose)
+
+        val gameAdapter = ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, availableGames.map { it.name })
+        actvFilterGame.setAdapter(gameAdapter)
+        actvFilterGame.setOnClickListener { actvFilterGame.showDropDown() }
+
+        val playerAdapter = ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, availablePlayers.map { it.name })
+        actvFilterPlayer.setAdapter(playerAdapter)
+        actvFilterPlayer.setOnClickListener { actvFilterPlayer.showDropDown() }
+
+        selectedFilterGameText?.let { actvFilterGame.setText(it, false) }
+        selectedFilterPlayerText?.let { actvFilterPlayer.setText(it, false) }
+
+        val dialog = AlertDialog.Builder(requireContext(), R.style.Theme_MeepleForce)
+            .setView(dialogView)
+            .create()
+
+        btnApplyFilter.setOnClickListener {
+            selectedFilterGameText = actvFilterGame.text?.toString()?.trim()
+            selectedFilterPlayerText = actvFilterPlayer.text?.toString()?.trim()
+            applyFilters()
+            dialog.dismiss()
+        }
+
+        btnClearFilter.setOnClickListener {
+            actvFilterGame.setText("", false)
+            actvFilterPlayer.setText("", false)
+            selectedFilterGameText = null
+            selectedFilterPlayerText = null
+            applyFilters()
+            dialog.dismiss()
+        }
+
+        btnClose.setOnClickListener {
+            dialog.dismiss()
+        }
+
+        dialog.show()
+    }
+
+    private fun applyFilters() {
+        val gameText = selectedFilterGameText?.takeIf { it.isNotBlank() }
+        val playerText = selectedFilterPlayerText?.takeIf { it.isNotBlank() }
+
+        filteredMatchesWithDetails = allMatchesWithDetails.filter { matchDetails ->
+            val matchesGame = if (gameText != null) {
+                val targetGame = availableGames.find { it.name.equals(gameText, ignoreCase = true) }
+                if (targetGame != null) {
+                    matchDetails.match.gameId == targetGame.id
+                } else {
+                    matchDetails.game.name.contains(gameText, ignoreCase = true)
+                }
+            } else true
+
+            val matchesPlayer = if (playerText != null) {
+                val targetPlayer = availablePlayers.find { it.name.equals(playerText, ignoreCase = true) }
+                if (targetPlayer != null) {
+                    matchDetails.players.any { it.playerId == targetPlayer.id }
+                } else {
+                    val matchingPlayerIds = availablePlayers.filter { it.name.contains(playerText, ignoreCase = true) }.map { it.id }.toSet()
+                    matchDetails.players.any { it.playerId in matchingPlayerIds }
+                }
+            } else true
+
+            matchesGame && matchesPlayer
+        }
+
+        filteredMatchesWithGame = filteredMatchesWithDetails.map { MatchWithGame(it.match, it.game) }
+        matchAdapter.updateList(filteredMatchesWithGame)
+
+        updateFilterIconState(gameText != null || playerText != null)
+
+        if (isCalendarMode) {
+            refreshCalendarMonth()
+            updateCalendarMatches()
+        }
+    }
+
+    private fun updateFilterIconState(isFiltered: Boolean) {
+        val context = requireContext()
+        val color = if (isFiltered) {
+            ContextCompat.getColor(context, R.color.meeple_red_light)
+        } else {
+            val typedValue = android.util.TypedValue()
+            if (context.theme.resolveAttribute(android.R.attr.colorPrimary, typedValue, true)) {
+                typedValue.data
+            } else {
+                ContextCompat.getColor(context, R.color.meeple_blue_light)
+            }
+        }
+        ibFilterMatches.imageTintList = ColorStateList.valueOf(color)
     }
 
     private fun toggleViewMode() {
@@ -164,7 +291,7 @@ class HomeFragment : Fragment() {
         }
 
         for (day in 1..daysInMonth) {
-            val hasMatches = allMatches.any { matchWithGame ->
+            val hasMatches = filteredMatchesWithGame.any { matchWithGame ->
                 isSameDay(matchWithGame.match.date, currentCalendarYear, currentCalendarMonth, day)
             }
             val isSelected = (currentCalendarYear == selectedYear && currentCalendarMonth == selectedMonth && day == selectedDay)
@@ -175,7 +302,7 @@ class HomeFragment : Fragment() {
     }
 
     private fun updateCalendarMatches() {
-        val filtered = allMatches.filter { matchWithGame ->
+        val filtered = filteredMatchesWithGame.filter { matchWithGame ->
             isSameDay(matchWithGame.match.date, selectedYear, selectedMonth, selectedDay)
         }
         
