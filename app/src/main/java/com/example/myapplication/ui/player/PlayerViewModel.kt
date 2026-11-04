@@ -22,14 +22,20 @@ data class PlayerGameStats(
     val matchesPlayed: Int
 )
 
+data class PlayerItemStat(
+    val wins: Double = 0.0,
+    val count: Int = 0
+)
+
 data class PlayerGameDetailData(
     val player: Player,
     val game: Game,
     val matchesPlayed: Int,
-    val turnCounts: List<Pair<String, Int>>,
-    val teamCounts: List<Pair<String, Int>>,
-    val ruleCounts: List<Pair<String, Int>>,
-    val expansionCounts: List<Pair<String, Int>>,
+    val totalWins: Double = 0.0,
+    val turnStats: List<Pair<String, PlayerItemStat>> = emptyList(),
+    val teamStats: List<Pair<String, PlayerItemStat>> = emptyList(),
+    val ruleStats: List<Pair<String, PlayerItemStat>> = emptyList(),
+    val expansionStats: List<Pair<String, PlayerItemStat>> = emptyList(),
     val strengthHistory: List<Pair<Int, Double>> = emptyList()
 )
 
@@ -120,51 +126,90 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 details.players.any { it.playerId == playerId }
             }
 
-            val turnMap = mutableMapOf<Int, Int>()
-            val teamMap = mutableMapOf<String, Int>()
-            val ruleMap = mutableMapOf<String, Int>()
-            val expansionMap = mutableMapOf<String, Int>()
+            var totalWins = 0.0
+
+            val turnWinsMap = mutableMapOf<Int, Double>()
+            val turnCountMap = mutableMapOf<Int, Int>()
+
+            val teamWinsMap = mutableMapOf<String, Double>()
+            val teamCountMap = mutableMapOf<String, Int>()
+
+            val ruleWinsMap = mutableMapOf<String, Double>()
+            val ruleCountMap = mutableMapOf<String, Int>()
+
+            val expansionWinsMap = mutableMapOf<String, Double>()
+            val expansionCountMap = mutableMapOf<String, Int>()
 
             playerMatches.forEach { details ->
-                val matchPlayer = details.players.find { it.playerId == playerId }
+                val match = details.match
+                val teams = details.teams
+                val playersInMatch = details.players
+                val isTeamGame = match.isTeamGame
 
-                matchPlayer?.turn?.let { turn ->
-                    turnMap[turn] = (turnMap[turn] ?: 0) + 1
+                val matchPlayer = playersInMatch.find { it.playerId == playerId } ?: return@forEach
+
+                val outcome: Double = if (isTeamGame && teams.isNotEmpty()) {
+                    val playerTeam = teams.find { it.teamName == matchPlayer.teamName }
+                    val teamScores = teams.map { it.score }
+                    val maxTeamScore = teamScores.maxOrNull() ?: 0
+                    val countMax = teamScores.count { it == maxTeamScore }
+
+                    if (playerTeam != null && playerTeam.score == maxTeamScore) {
+                        if (countMax > 1) 0.5 else 1.0
+                    } else 0.0
+                } else {
+                    val playerScores = playersInMatch.mapNotNull { it.score }
+                    val maxPlayerScore = playerScores.maxOrNull() ?: 0
+                    val countMax = playerScores.count { it == maxPlayerScore }
+
+                    if (matchPlayer.score != null && matchPlayer.score == maxPlayerScore) {
+                        if (countMax > 1) 0.5 else 1.0
+                    } else 0.0
                 }
 
-                if (!matchPlayer?.teamName.isNullOrBlank()) {
-                    val tName = matchPlayer!!.teamName!!
-                    teamMap[tName] = (teamMap[tName] ?: 0) + 1
+                totalWins += outcome
+
+                matchPlayer.turn?.let { turn ->
+                    turnWinsMap[turn] = (turnWinsMap[turn] ?: 0.0) + outcome
+                    turnCountMap[turn] = (turnCountMap[turn] ?: 0) + 1
                 }
 
-                matchPlayer?.playerRules?.forEach { rule ->
+                if (!matchPlayer.teamName.isNullOrBlank()) {
+                    val tName = matchPlayer.teamName
+                    teamWinsMap[tName] = (teamWinsMap[tName] ?: 0.0) + outcome
+                    teamCountMap[tName] = (teamCountMap[tName] ?: 0) + 1
+                }
+
+                matchPlayer.playerRules?.forEach { rule ->
                     if (rule.isNotBlank()) {
-                        ruleMap[rule] = (ruleMap[rule] ?: 0) + 1
+                        ruleWinsMap[rule] = (ruleWinsMap[rule] ?: 0.0) + outcome
+                        ruleCountMap[rule] = (ruleCountMap[rule] ?: 0) + 1
                     }
                 }
 
                 details.match.usedExpansions?.forEach { exp ->
                     if (exp.isNotBlank()) {
-                        expansionMap[exp] = (expansionMap[exp] ?: 0) + 1
+                        expansionWinsMap[exp] = (expansionWinsMap[exp] ?: 0.0) + outcome
+                        expansionCountMap[exp] = (expansionCountMap[exp] ?: 0) + 1
                     }
                 }
             }
 
-            val turnCounts = turnMap.entries
+            val turnStats = turnCountMap.entries
                 .sortedBy { it.key }
-                .map { "Turno ${it.key}" to it.value }
+                .map { "Turno ${it.key}" to PlayerItemStat(turnWinsMap[it.key] ?: 0.0, it.value) }
 
-            val teamCounts = teamMap.entries
+            val teamStats = teamCountMap.entries
                 .sortedByDescending { it.value }
-                .map { it.key to it.value }
+                .map { it.key to PlayerItemStat(teamWinsMap[it.key] ?: 0.0, it.value) }
 
-            val ruleCounts = ruleMap.entries
+            val ruleStats = ruleCountMap.entries
                 .sortedByDescending { it.value }
-                .map { it.key to it.value }
+                .map { it.key to PlayerItemStat(ruleWinsMap[it.key] ?: 0.0, it.value) }
 
-            val expansionCounts = expansionMap.entries
+            val expansionStats = expansionCountMap.entries
                 .sortedByDescending { it.value }
-                .map { it.key to it.value }
+                .map { it.key to PlayerItemStat(expansionWinsMap[it.key] ?: 0.0, it.value) }
 
             val playerRatingsMap = mutableMapOf<String, PlayerRating>()
             val attributeRatingsMap = mutableMapOf<String, AttributeRating>()
@@ -221,10 +266,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 player = player,
                 game = game,
                 matchesPlayed = playerMatches.size,
-                turnCounts = turnCounts,
-                teamCounts = teamCounts,
-                ruleCounts = ruleCounts,
-                expansionCounts = expansionCounts,
+                totalWins = totalWins,
+                turnStats = turnStats,
+                teamStats = teamStats,
+                ruleStats = ruleStats,
+                expansionStats = expansionStats,
                 strengthHistory = strengthHistory
             )
         }.asLiveData()

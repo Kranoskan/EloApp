@@ -10,6 +10,7 @@ import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import com.example.myapplication.R
+import java.util.Locale
 
 class PlayerGameDetailFragment : Fragment() {
 
@@ -82,15 +83,17 @@ class PlayerGameDetailFragment : Fragment() {
     private fun renderData(data: PlayerGameDetailData) {
         tvTitle.text = data.game.name
         tvSubtitle.text = "Estadísticas de ${data.player.name}"
-        tvMatches.text = "Partidas Jugadas: ${data.matchesPlayed}"
+
+        val winsFormatted = formatWins(data.totalWins)
+        tvMatches.text = "Partidas Jugadas: ${data.matchesPlayed} ($winsFormatted victorias)"
 
         graphStrength.setData(data.strengthHistory)
 
         // Render Turns
         llTurnsContainer.removeAllViews()
-        if (data.turnCounts.isNotEmpty()) {
-            data.turnCounts.forEach { (turnName, count) ->
-                addStatItem(llTurnsContainer, turnName, "🎲", count)
+        if (data.turnStats.isNotEmpty()) {
+            data.turnStats.forEach { (turnName, stat) ->
+                addStatItem(llTurnsContainer, turnName, "🎲", stat.wins, stat.count)
             }
         } else {
             addPlaceholderItem(llTurnsContainer, "Sin datos de turnos para este jugador.")
@@ -98,9 +101,9 @@ class PlayerGameDetailFragment : Fragment() {
 
         // Render Teams
         llTeamsContainer.removeAllViews()
-        if (data.teamCounts.isNotEmpty()) {
-            data.teamCounts.forEach { (teamName, count) ->
-                addStatItem(llTeamsContainer, teamName, "👥", count)
+        if (data.teamStats.isNotEmpty()) {
+            data.teamStats.forEach { (teamName, stat) ->
+                addStatItem(llTeamsContainer, teamName, "👥", stat.wins, stat.count)
             }
         } else {
             addPlaceholderItem(llTeamsContainer, "Sin datos de equipos para este jugador.")
@@ -108,9 +111,9 @@ class PlayerGameDetailFragment : Fragment() {
 
         // Render Rules
         llRulesContainer.removeAllViews()
-        if (data.ruleCounts.isNotEmpty()) {
-            data.ruleCounts.forEach { (ruleName, count) ->
-                addStatItem(llRulesContainer, ruleName, "📜", count)
+        if (data.ruleStats.isNotEmpty()) {
+            data.ruleStats.forEach { (ruleName, stat) ->
+                addStatItem(llRulesContainer, ruleName, "📜", stat.wins, stat.count)
             }
         } else {
             addPlaceholderItem(llRulesContainer, "Sin datos de modificadores para este jugador.")
@@ -118,9 +121,9 @@ class PlayerGameDetailFragment : Fragment() {
 
         // Render Expansions
         llExpansionsContainer.removeAllViews()
-        if (data.expansionCounts.isNotEmpty()) {
-            data.expansionCounts.forEach { (expName, count) ->
-                addStatItem(llExpansionsContainer, expName, "🗺️", count)
+        if (data.expansionStats.isNotEmpty()) {
+            data.expansionStats.forEach { (expName, stat) ->
+                addStatItem(llExpansionsContainer, expName, "🗺️", stat.wins, stat.count)
             }
         } else {
             addPlaceholderItem(llExpansionsContainer, "Sin datos de expansiones para este jugador.")
@@ -131,6 +134,7 @@ class PlayerGameDetailFragment : Fragment() {
         container: LinearLayout,
         title: String,
         icon: String,
+        wins: Double,
         count: Int
     ) {
         val itemView = LayoutInflater.from(context).inflate(R.layout.item_detail_token, container, false)
@@ -142,11 +146,21 @@ class PlayerGameDetailFragment : Fragment() {
 
         tvIcon.text = icon
         tvName.text = title
-        tvStat.text = count.toString()
+        val winsFormatted = formatWins(wins)
+        tvStat.text = "$winsFormatted/$count"
         tvStat.visibility = View.VISIBLE
         btnDelete.visibility = View.GONE
 
         container.addView(itemView)
+    }
+
+    private fun formatWins(wins: Double): String {
+        val rounded = Math.round(wins * 2) / 2.0
+        return if (rounded % 1.0 == 0.0) {
+            rounded.toInt().toString()
+        } else {
+            String.format(Locale.US, "%.1f", rounded)
+        }
     }
 
     private fun addPlaceholderItem(container: LinearLayout, text: String) {
