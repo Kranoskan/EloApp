@@ -46,6 +46,10 @@ interface MatchDao {
     @Query("SELECT * FROM matches WHERE id IN (SELECT matchId FROM match_players WHERE playerId = :playerId)")
     fun getMatchesWithDetailsForPlayer(playerId: String): Flow<List<MatchWithDetails>>
 
+    @Transaction
+    @Query("SELECT * FROM matches WHERE gameId = :gameId ORDER BY date DESC")
+    fun getMatchesWithDetailsForGame(gameId: String): Flow<List<MatchWithDetails>>
+
     @Delete
     suspend fun deleteMatch(match: Match)
 

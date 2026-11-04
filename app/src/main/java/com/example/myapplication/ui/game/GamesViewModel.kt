@@ -34,6 +34,10 @@ class GamesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun getMatchCountForGame(gameId: String) = matchDao.getMatchCountForGame(gameId).asLiveData()
 
+    fun getMatchesWithDetailsForGame(gameId: String): LiveData<List<MatchWithDetails>> {
+        return matchDao.getMatchesWithDetailsForGame(gameId).asLiveData()
+    }
+
     fun getPlayersWithRatingForGame(gameId: String): LiveData<List<PlayerWithGameRating>> {
         return combine(
             playerDao.getPlayersForGame(gameId),

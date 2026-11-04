@@ -19,11 +19,30 @@ import androidx.fragment.app.activityViewModels
 import com.example.myapplication.R
 import com.example.myapplication.ui.player.PlayerGameDetailFragment
 import com.example.myapplication.util.FileUtils
+import java.util.Locale
+
+data class ItemStat(
+    val wins: Double = 0.0,
+    val matchesPlayed: Int = 0
+)
+
+data class GameStatsData(
+    val turnStats: Map<Int, ItemStat> = emptyMap(),
+    val teamStats: Map<String, ItemStat> = emptyMap(),
+    val ruleStats: Map<String, ItemStat> = emptyMap(),
+    val expansionStats: Map<String, ItemStat> = emptyMap(),
+    val playerStats: Map<String, ItemStat> = emptyMap()
+)
 
 class GameDetailFragment : Fragment() {
 
     private val viewModel: GamesViewModel by activityViewModels()
     private lateinit var currentGame: Game
+
+    // Estado local para combinar LiveDatas
+    private var currentAttributes: List<AttributeRating> = emptyList()
+    private var currentPlayersWithRating: List<PlayerWithGameRating> = emptyList()
+    private var currentMatches: List<MatchWithDetails> = emptyList()
 
     // Vistas globales del fragmento
     private lateinit var tvTitle: TextView
@@ -90,13 +109,29 @@ class GameDetailFragment : Fragment() {
         setupListeners(view)
 
         viewModel.getAttributesForGame(currentGame.id).observe(viewLifecycleOwner) { ratings ->
-            renderGameData(currentGame, ratings)
+            currentAttributes = ratings
+            refreshUI()
+        }
+
+        viewModel.getPlayersWithRatingForGame(currentGame.id).observe(viewLifecycleOwner) { playersWithRating ->
+            currentPlayersWithRating = playersWithRating
+            refreshUI()
+        }
+
+        viewModel.getMatchesWithDetailsForGame(currentGame.id).observe(viewLifecycleOwner) { matches ->
+            currentMatches = matches
+            refreshUI()
         }
 
         observeMatchCount()
-        observePlayers()
 
         return view
+    }
+
+    private fun refreshUI() {
+        val statsData = calculateGameStats(currentMatches)
+        renderGameData(currentGame, currentAttributes, statsData)
+        renderPlayers(currentPlayersWithRating, statsData)
     }
 
     private fun observeMatchCount() {
@@ -105,13 +140,10 @@ class GameDetailFragment : Fragment() {
         }
     }
 
-    private fun observePlayers() {
-        viewModel.getPlayersWithRatingForGame(currentGame.id).observe(viewLifecycleOwner) { playersWithRating ->
-            renderPlayers(playersWithRating)
-        }
-    }
-
-    private fun renderPlayers(playersWithRating: List<PlayerWithGameRating>) {
+    private fun renderPlayers(
+        playersWithRating: List<PlayerWithGameRating>,
+        stats: GameStatsData
+    ) {
         tvPlayersHeader.visibility = View.VISIBLE
         llPlayersContainer.removeAllViews()
         val sortedList = playersWithRating.sortedByDescending { it.strength }
@@ -123,12 +155,15 @@ class GameDetailFragment : Fragment() {
                     2 -> "🥉"
                     else -> "${index + 1}º"
                 }
+                val pStat = stats.playerStats[player.id] ?: ItemStat()
                 addInfoItem(
                     container = llPlayersContainer,
                     title = player.name,
                     icon = rankIcon,
                     isDeletable = false,
                     strength = strength,
+                    wins = pStat.wins,
+                    matchesPlayed = pStat.matchesPlayed,
                     showStat = true,
                     onClick = {
                         val fragment = PlayerGameDetailFragment.newInstance(player.id, currentGame.id)
@@ -206,7 +241,11 @@ class GameDetailFragment : Fragment() {
         }
     }
 
-    private fun renderGameData(game: Game, attributeRatings: List<AttributeRating> = emptyList()) {
+    private fun renderGameData(
+        game: Game,
+        attributeRatings: List<AttributeRating> = emptyList(),
+        stats: GameStatsData = GameStatsData()
+    ) {
         tvTitle.text = game.name
 
         val portableUri = FileUtils.getPortableUri(requireContext(), game.imageUri)
@@ -237,7 +276,16 @@ class GameDetailFragment : Fragment() {
             for (i in 1..lastTurn) {
                 val turnName = "Turno $i"
                 val rating = attributeRatings.find { it.type == "TURN" && it.name == turnName }?.strength ?: 0.0
-                addInfoItem(llTurnsContainer, turnName, "🎲", isDeletable = false, strength = rating) {}
+                val tStat = stats.turnStats[i] ?: ItemStat()
+                addInfoItem(
+                    container = llTurnsContainer,
+                    title = turnName,
+                    icon = "🎲",
+                    isDeletable = false,
+                    strength = rating,
+                    wins = tStat.wins,
+                    matchesPlayed = tStat.matchesPlayed
+                ) {}
             }
         } else {
             addPlaceholderItem(llTurnsContainer, "Sin límites de turnos especificados.")
@@ -249,7 +297,16 @@ class GameDetailFragment : Fragment() {
         if (teams.isNotEmpty()) {
             teams.forEach { teamName ->
                 val rating = attributeRatings.find { it.type == "TEAM" && it.name == teamName }?.strength ?: 0.0
-                addInfoItem(llTeamsContainer, teamName, "👥", isDeletable = true, strength = rating) {
+                val tmStat = stats.teamStats[teamName] ?: ItemStat()
+                addInfoItem(
+                    container = llTeamsContainer,
+                    title = teamName,
+                    icon = "👥",
+                    isDeletable = true,
+                    strength = rating,
+                    wins = tmStat.wins,
+                    matchesPlayed = tmStat.matchesPlayed
+                ) {
                     val updatedTeams = teams.toMutableList().apply { remove(teamName) }
                     updateAndRefresh(currentGame.copy(teams = if (updatedTeams.isEmpty()) null else updatedTeams))
                 }
@@ -264,7 +321,16 @@ class GameDetailFragment : Fragment() {
         if (rules.isNotEmpty()) {
             rules.forEach { rule ->
                 val rating = attributeRatings.find { it.type == "RULE" && it.name == rule }?.strength ?: 0.0
-                addInfoItem(llRulesContainer, rule, "📜", isDeletable = true, strength = rating) {
+                val rStat = stats.ruleStats[rule] ?: ItemStat()
+                addInfoItem(
+                    container = llRulesContainer,
+                    title = rule,
+                    icon = "📜",
+                    isDeletable = true,
+                    strength = rating,
+                    wins = rStat.wins,
+                    matchesPlayed = rStat.matchesPlayed
+                ) {
                     val updatedRules = rules.toMutableList().apply { remove(rule) }
                     updateAndRefresh(currentGame.copy(specialRules = if (updatedRules.isEmpty()) null else updatedRules))
                 }
@@ -278,7 +344,16 @@ class GameDetailFragment : Fragment() {
         val expansions = game.expansions ?: emptyList()
         if (expansions.isNotEmpty()) {
             expansions.forEach { expansion ->
-                addInfoItem(llExpansionsContainer, expansion, "🗺️", isDeletable = true, showStat = false) {
+                val eStat = stats.expansionStats[expansion] ?: ItemStat()
+                addInfoItem(
+                    container = llExpansionsContainer,
+                    title = expansion,
+                    icon = "🗺️",
+                    isDeletable = true,
+                    strength = 0.0,
+                    wins = eStat.wins,
+                    matchesPlayed = eStat.matchesPlayed
+                ) {
                     val updatedExpansions = expansions.toMutableList().apply { remove(expansion) }
                     updateAndRefresh(currentGame.copy(expansions = if (updatedExpansions.isEmpty()) null else updatedExpansions))
                 }
@@ -293,7 +368,8 @@ class GameDetailFragment : Fragment() {
         currentGame = updatedGame
         viewModel.updateGame(updatedGame)
         viewModel.getAttributesForGame(updatedGame.id).observe(viewLifecycleOwner) { ratings ->
-            renderGameData(updatedGame, ratings)
+            currentAttributes = ratings
+            refreshUI()
         }
         Toast.makeText(context, "Componentes actualizados en el tablero", Toast.LENGTH_SHORT).show()
     }
@@ -304,6 +380,8 @@ class GameDetailFragment : Fragment() {
         icon: String,
         isDeletable: Boolean,
         strength: Double = 0.0,
+        wins: Double = 0.0,
+        matchesPlayed: Int = 0,
         showStat: Boolean = true,
         onClick: (() -> Unit)? = null,
         onDeleted: () -> Unit = {}
@@ -319,10 +397,10 @@ class GameDetailFragment : Fragment() {
         tvName.text = title
 
         if (showStat) {
-            // Mostrar fuerza del atributo (calculada o extraída del texto)
             val extraStrength = extractStrength(title)
-            val totalStrength = strength + extraStrength
-            tvStat.text = "Fuerza ${totalStrength.toInt()}"
+            val totalStrength = (strength + extraStrength).toInt()
+            val winsFormatted = formatWins(wins)
+            tvStat.text = "Fuerza $totalStrength ($winsFormatted/$matchesPlayed)"
             tvStat.visibility = View.VISIBLE
         } else {
             tvStat.visibility = View.GONE
@@ -352,6 +430,161 @@ class GameDetailFragment : Fragment() {
         }
 
         container.addView(itemView)
+    }
+
+    private fun formatWins(wins: Double): String {
+        val rounded = Math.round(wins * 2) / 2.0
+        return if (rounded % 1.0 == 0.0) {
+            rounded.toInt().toString()
+        } else {
+            String.format(Locale.US, "%.1f", rounded)
+        }
+    }
+
+    private fun calculateGameStats(matches: List<MatchWithDetails>): GameStatsData {
+        val turnWins = mutableMapOf<Int, Double>()
+        val turnPlayed = mutableMapOf<Int, Int>()
+
+        val teamWins = mutableMapOf<String, Double>()
+        val teamPlayed = mutableMapOf<String, Int>()
+
+        val ruleWins = mutableMapOf<String, Double>()
+        val rulePlayed = mutableMapOf<String, Int>()
+
+        val expWins = mutableMapOf<String, Double>()
+        val expPlayed = mutableMapOf<String, Int>()
+
+        val playerWins = mutableMapOf<String, Double>()
+        val playerPlayed = mutableMapOf<String, Int>()
+
+        for (details in matches) {
+            val match = details.match
+            val teams = details.teams
+            val players = details.players
+            val isTeamGame = match.isTeamGame
+
+            val teamOutcomeMap = mutableMapOf<String, Double>()
+            val playerOutcomeMap = mutableMapOf<String, Double>()
+
+            var topMatchOutcome = 0.0
+
+            if (isTeamGame && teams.isNotEmpty()) {
+                val teamScores = teams.map { it.score }
+                val maxScore = teamScores.maxOrNull() ?: 0
+                val countMax = teamScores.count { it == maxScore }
+                topMatchOutcome = if (countMax > 1) 0.5 else 1.0
+
+                teams.forEach { mt ->
+                    val outcome = if (mt.score == maxScore) topMatchOutcome else 0.0
+                    teamOutcomeMap[mt.teamName] = outcome
+                }
+
+                players.forEach { mp ->
+                    val tOutcome = mp.teamName?.let { teamOutcomeMap[it] } ?: 0.0
+                    playerOutcomeMap[mp.playerId] = tOutcome
+                }
+            } else {
+                val playerScores = players.mapNotNull { it.score }
+                if (playerScores.isNotEmpty()) {
+                    val maxScore = playerScores.maxOrNull() ?: 0
+                    val countMax = playerScores.count { it == maxScore }
+                    topMatchOutcome = if (countMax > 1) 0.5 else 1.0
+
+                    players.forEach { mp ->
+                        if (mp.score != null) {
+                            val outcome = if (mp.score == maxScore) topMatchOutcome else 0.0
+                            playerOutcomeMap[mp.playerId] = outcome
+                            if (!mp.teamName.isNullOrBlank()) {
+                                teamOutcomeMap[mp.teamName] = outcome
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1. Jugadores
+            players.forEach { mp ->
+                val outcome = playerOutcomeMap[mp.playerId] ?: 0.0
+                playerWins[mp.playerId] = (playerWins[mp.playerId] ?: 0.0) + outcome
+                playerPlayed[mp.playerId] = (playerPlayed[mp.playerId] ?: 0) + 1
+            }
+
+            // 2. Equipos
+            if (isTeamGame) {
+                teams.forEach { mt ->
+                    val outcome = teamOutcomeMap[mt.teamName] ?: 0.0
+                    teamWins[mt.teamName] = (teamWins[mt.teamName] ?: 0.0) + outcome
+                    teamPlayed[mt.teamName] = (teamPlayed[mt.teamName] ?: 0) + 1
+                }
+            } else {
+                val distinctTeams = players.mapNotNull { it.teamName }.filter { it.isNotBlank() }.distinct()
+                distinctTeams.forEach { tName ->
+                    val teamPlayers = players.filter { it.teamName == tName }
+                    val avgOutcome = if (teamPlayers.isNotEmpty()) {
+                        teamPlayers.map { playerOutcomeMap[it.playerId] ?: 0.0 }.average()
+                    } else 0.0
+                    teamWins[tName] = (teamWins[tName] ?: 0.0) + avgOutcome
+                    teamPlayed[tName] = (teamPlayed[tName] ?: 0) + 1
+                }
+            }
+
+            // 3. Turnos
+            val turnsInMatch = players.mapNotNull { it.turn }.distinct()
+            turnsInMatch.forEach { turnNum ->
+                val turnPlayers = players.filter { it.turn == turnNum }
+                val avgOutcome = if (turnPlayers.isNotEmpty()) {
+                    turnPlayers.map { playerOutcomeMap[it.playerId] ?: 0.0 }.average()
+                } else 0.0
+                turnWins[turnNum] = (turnWins[turnNum] ?: 0.0) + avgOutcome
+                turnPlayed[turnNum] = (turnPlayed[turnNum] ?: 0) + 1
+            }
+
+            // 4. Reglas Especiales
+            val rulesInMatch = players.flatMap { it.playerRules ?: emptyList() }.filter { it.isNotBlank() }.distinct()
+            rulesInMatch.forEach { ruleName ->
+                val rulePlayers = players.filter { it.playerRules?.contains(ruleName) == true }
+                val avgOutcome = if (rulePlayers.isNotEmpty()) {
+                    rulePlayers.map { playerOutcomeMap[it.playerId] ?: 0.0 }.average()
+                } else 0.0
+                ruleWins[ruleName] = (ruleWins[ruleName] ?: 0.0) + avgOutcome
+                rulePlayed[ruleName] = (rulePlayed[ruleName] ?: 0) + 1
+            }
+
+            // 5. Expansiones y Mapas
+            val expInMatch = match.usedExpansions?.filter { it.isNotBlank() }?.distinct() ?: emptyList()
+            expInMatch.forEach { expName ->
+                expWins[expName] = (expWins[expName] ?: 0.0) + topMatchOutcome
+                expPlayed[expName] = (expPlayed[expName] ?: 0) + 1
+            }
+        }
+
+        val turnStats = turnPlayed.keys.associateWith { tNum ->
+            ItemStat(turnWins[tNum] ?: 0.0, turnPlayed[tNum] ?: 0)
+        }
+
+        val teamStats = teamPlayed.keys.associateWith { tName ->
+            ItemStat(teamWins[tName] ?: 0.0, teamPlayed[tName] ?: 0)
+        }
+
+        val ruleStats = rulePlayed.keys.associateWith { rName ->
+            ItemStat(ruleWins[rName] ?: 0.0, rulePlayed[rName] ?: 0)
+        }
+
+        val expansionStats = expPlayed.keys.associateWith { eName ->
+            ItemStat(expWins[eName] ?: 0.0, expPlayed[eName] ?: 0)
+        }
+
+        val playerStats = playerPlayed.keys.associateWith { pId ->
+            ItemStat(playerWins[pId] ?: 0.0, playerPlayed[pId] ?: 0)
+        }
+
+        return GameStatsData(
+            turnStats = turnStats,
+            teamStats = teamStats,
+            ruleStats = ruleStats,
+            expansionStats = expansionStats,
+            playerStats = playerStats
+        )
     }
 
     // Diálogo dinámico para añadir texto (Reglas/Equipos)
