@@ -233,8 +233,7 @@ class MainActivity : AppCompatActivity() {
                 gameDao.deleteAllAttributeRatings()
 
                 val playerRatingsMap = mutableMapOf<String, PlayerRating>() // Key: playerId:gameId
-                val attributeRatingsMap =
-                    mutableMapOf<String, AttributeRating>() // Key: gameId:type:name
+                val attributeRatingsMap = mutableMapOf<String, AttributeRating>() // Key: gameId_type_name
 
                 // 2. Process matches chronologically
                 for (matchWithDetails in allMatches) {
@@ -249,8 +248,23 @@ class MainActivity : AppCompatActivity() {
                             ?: PlayerRating(playerId = player.playerId, gameId = game.id))
                     }
 
-                    // For now, EloCalculator only handles 1vs1, so attributeRatings can be empty
                     val currentRelevantAttributeRatings = mutableMapOf<String, AttributeRating>()
+
+                    players.mapNotNull { it.turn }.distinct().forEach { turnNum ->
+                        val attrKey = "TURN_Turno $turnNum"
+                        val mapKey = "${game.id}_$attrKey"
+                        attributeRatingsMap[mapKey]?.let { currentRelevantAttributeRatings[attrKey] = it }
+                    }
+                    players.flatMap { it.playerRules ?: emptyList() }.distinct().forEach { ruleName ->
+                        val attrKey = "RULE_$ruleName"
+                        val mapKey = "${game.id}_$attrKey"
+                        attributeRatingsMap[mapKey]?.let { currentRelevantAttributeRatings[attrKey] = it }
+                    }
+                    teams.forEach { mt ->
+                        val attrKey = "TEAM_${mt.teamName}"
+                        val mapKey = "${game.id}_$attrKey"
+                        attributeRatingsMap[mapKey]?.let { currentRelevantAttributeRatings[attrKey] = it }
+                    }
 
                     // 3. Calculate new ratings
                     val (updatedPlayerRatings, updatedAttributeRatings) = EloCalculator.calculateEloChanges(
@@ -266,8 +280,7 @@ class MainActivity : AppCompatActivity() {
                         playerRatingsMap["${rating.playerId}:${rating.gameId}"] = rating
                     }
                     updatedAttributeRatings.forEach { rating ->
-                        attributeRatingsMap["${rating.gameId}:${rating.type}:${rating.name}"] =
-                            rating
+                        attributeRatingsMap["${rating.gameId}_${rating.type}_${rating.name}"] = rating
                     }
                 }
 

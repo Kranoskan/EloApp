@@ -43,4 +43,7 @@ interface PlayerDao {
 
     @Query("DELETE FROM player_ratings WHERE playerId = :playerId")
     suspend fun deleteRatingsForPlayer(playerId: String)
+
+    @Query("DELETE FROM player_ratings WHERE gameId = :gameId")
+    suspend fun deleteRatingsForGame(gameId: String)
 }

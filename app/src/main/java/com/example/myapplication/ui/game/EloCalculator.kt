@@ -6,7 +6,7 @@ import kotlin.math.sqrt
 
 object EloCalculator {
 
-    private fun getKFactor(matchesPlayed: Int): Int {
+    fun getKFactor(matchesPlayed: Int): Int {
         return when {
             matchesPlayed <= 5 -> 60
             matchesPlayed <= 15 -> 40
@@ -15,27 +15,40 @@ object EloCalculator {
         }
     }
 
-    private fun calculateExpectedOutcome(ratingA: Double, ratingB: Double): Double {
+    fun calculateExpectedOutcome(ratingA: Double, ratingB: Double): Double {
         return 1.0 / (1.0 + 10.0.pow((ratingB - ratingA) / 400.0))
     }
 
     /**
-     * Paso 2: Fuerza Base del Equipo usando media cuadrática
+     * Fuerza Base del Equipo usando media cuadrática (RMS)
      */
-    private fun calculateBaseTeamStrength(playerStrengths: List<Double>): Double {
+    fun calculateBaseTeamStrength(playerStrengths: List<Double>): Double {
         if (playerStrengths.isEmpty()) return 0.0
         val sumSquares = playerStrengths.sumOf { it * it }
         return sqrt(sumSquares / playerStrengths.size)
     }
 
-    private fun extractStrength(text: String): Double {
+    fun extractStrength(text: String): Double {
         val regex = Regex("""\(([+-]?\d+)\)""")
         val match = regex.find(text)
         return match?.groupValues?.get(1)?.toDouble() ?: 0.0
     }
 
+    private data class InternalTeamData(
+        val teamId: String,
+        val teamName: String,
+        val players: List<MatchPlayer>,
+        val score: Double,
+        val basePlayerElos: List<Double>,
+        val functionalStrengths: List<Double>,
+        val teamRMSStrength: Double,
+        val factionBonus: Double,
+        val factionLearnedElo: Double,
+        val finalTeamStrength: Double
+    )
+
     /**
-     * Calcula los cambios de Elo para una partida, incluyendo atributos (Turnos, Equipos, Reglas)
+     * Calcula los cambios de Elo para jugadores y atributos en una partida.
      */
     fun calculateEloChanges(
         game: Game,
@@ -44,166 +57,225 @@ object EloCalculator {
         playerRatings: Map<String, PlayerRating>,
         attributeRatings: Map<String, AttributeRating>
     ): Pair<List<PlayerRating>, List<AttributeRating>> {
-        val updatedPlayerRatings = mutableListOf<PlayerRating>()
-        val updatedAttributeRatings = mutableListOf<AttributeRating>()
+        if (matchPlayers.isEmpty()) {
+            return Pair(emptyList(), emptyList())
+        }
 
-        // 1. Identificar entidades que participan en el cálculo de Elo (Jugadores y Atributos)
-        data class EntityData(
-            val id: String,
-            val name: String,
-            val type: String, // "PLAYER", "TEAM", "RULE", "TURN"
-            val score: Double,
-            val baseRating: Double,
-            val matchesPlayed: Int,
-            var deltaPoints: Double = 0.0,
-            val involvedPlayerRatings: List<Double> = emptyList()
-        )
+        // 1. Construir equipos activos y sus Fuerzas Funcionales
+        val isTeamGame = game.teams != null && teams.isNotEmpty()
 
-        val participants = mutableListOf<EntityData>()
-
-        // -- Jugadores/Equipos como unidades de competición --
-        // (Mantenemos la lógica de equipos vs equipos o FFA)
-        data class TeamData(
-            val name: String,
-            val players: List<MatchPlayer>,
-            val score: Double,
-            var virtualStrength: Double = 0.0,
-            var deltaPoints: Double = 0.0
-        )
-
-        val activeTeams = if (game.teams != null && teams.isNotEmpty()) {
+        val activeTeams = if (isTeamGame) {
             teams.map { mt ->
-                val teamPlayers = matchPlayers.filter { it.teamName == mt.teamName }
-                val functionalStrengths = teamPlayers.map { mp ->
-                    val rating = playerRatings[mp.playerId]?.strength ?: 1200.0
-                    val rulesStr = mp.playerRules?.sumOf { extractStrength(it) } ?: 0.0
-                    val attrRulesStr = mp.playerRules?.sumOf { ruleName ->
+                val teamMembers = matchPlayers.filter { it.teamName == mt.teamName }
+                val basePlayerElos = teamMembers.map { mp ->
+                    playerRatings[mp.playerId]?.strength ?: 1200.0
+                }
+                val functionalStrengths = teamMembers.map { mp ->
+                    val baseElo = playerRatings[mp.playerId]?.strength ?: 1200.0
+                    val ruleFixedMod = mp.playerRules?.sumOf { extractStrength(it) } ?: 0.0
+                    val ruleLearnedElo = mp.playerRules?.sumOf { ruleName ->
                         attributeRatings["RULE_$ruleName"]?.strength ?: 0.0
                     } ?: 0.0
-                    rating + rulesStr + attrRulesStr
+                    val turnLearnedElo = mp.turn?.let { turnNum ->
+                        attributeRatings["TURN_Turno $turnNum"]?.strength
+                    } ?: 0.0
+                    baseElo + ruleFixedMod + ruleLearnedElo + turnLearnedElo
                 }
-                val baseStr = calculateBaseTeamStrength(functionalStrengths)
-                val factionBonus = extractStrength(mt.teamName)
-                val factionAttrStr = attributeRatings["TEAM_${mt.teamName}"]?.strength ?: 0.0
-                TeamData(mt.teamName, teamPlayers, mt.score.toDouble(), virtualStrength = baseStr + factionBonus + factionAttrStr)
+                val teamRMS = calculateBaseTeamStrength(functionalStrengths)
+                val factionFixedMod = extractStrength(mt.teamName)
+                val factionLearnedElo = attributeRatings["TEAM_${mt.teamName}"]?.strength ?: 0.0
+                val finalTeamStrength = teamRMS + factionFixedMod + factionLearnedElo
+
+                InternalTeamData(
+                    teamId = mt.teamName,
+                    teamName = mt.teamName,
+                    players = teamMembers,
+                    score = mt.score.toDouble(),
+                    basePlayerElos = basePlayerElos,
+                    functionalStrengths = functionalStrengths,
+                    teamRMSStrength = teamRMS,
+                    factionBonus = factionFixedMod,
+                    factionLearnedElo = factionLearnedElo,
+                    finalTeamStrength = finalTeamStrength
+                )
             }
         } else {
             matchPlayers.map { mp ->
-                val rating = playerRatings[mp.playerId]?.strength ?: 1200.0
-                val rulesStr = mp.playerRules?.sumOf { extractStrength(it) } ?: 0.0
-                val attrRulesStr = mp.playerRules?.sumOf { ruleName ->
+                val baseElo = playerRatings[mp.playerId]?.strength ?: 1200.0
+                val ruleFixedMod = mp.playerRules?.sumOf { extractStrength(it) } ?: 0.0
+                val ruleLearnedElo = mp.playerRules?.sumOf { ruleName ->
                     attributeRatings["RULE_$ruleName"]?.strength ?: 0.0
                 } ?: 0.0
-                TeamData(mp.playerId, listOf(mp), mp.score?.toDouble() ?: 0.0, virtualStrength = rating + rulesStr + attrRulesStr)
+                val turnLearnedElo = mp.turn?.let { turnNum ->
+                    attributeRatings["TURN_Turno $turnNum"]?.strength
+                } ?: 0.0
+                val finalStrength = baseElo + ruleFixedMod + ruleLearnedElo + turnLearnedElo
+
+                InternalTeamData(
+                    teamId = mp.playerId,
+                    teamName = mp.playerId,
+                    players = listOf(mp),
+                    score = mp.score?.toDouble() ?: 0.0,
+                    basePlayerElos = listOf(baseElo),
+                    functionalStrengths = listOf(finalStrength),
+                    teamRMSStrength = finalStrength,
+                    factionBonus = 0.0,
+                    factionLearnedElo = 0.0,
+                    finalTeamStrength = finalStrength
+                )
             }
         }
 
-        // -- Atributos como "Jugadores virtuales" --
-        // Turnos
-        val turnsUsed = matchPlayers.mapNotNull { it.turn }.distinct()
-        turnsUsed.forEach { turnNum ->
-            val attrName = "Turno $turnNum"
-            val key = "TURN_$attrName"
-            val playersInTurn = matchPlayers.filter { it.turn == turnNum }
-            val scores = if (game.teams != null) {
-                playersInTurn.mapNotNull { mp -> teams.find { it.teamName == mp.teamName }?.score?.toDouble() }
-            } else {
-                playersInTurn.mapNotNull { it.score?.toDouble() }
+        val totalTeams = activeTeams.size
+
+        if (totalTeams <= 1) {
+            val unchangedPlayers = matchPlayers.map { mp ->
+                playerRatings[mp.playerId] ?: PlayerRating(playerId = mp.playerId, gameId = game.id)
             }
-            val avgScore = if (scores.isEmpty()) 0.0 else scores.average()
-            val rating = attributeRatings[key] ?: AttributeRating(gameId = game.id, type = "TURN", name = attrName)
-
-            val playerStrengths = playersInTurn.map { playerRatings[it.playerId]?.strength ?: 1200.0 }
-            val virtualStr = rating.strength + (if (playerStrengths.isEmpty()) 1200.0 else playerStrengths.average())
-
-            participants.add(EntityData(key, attrName, "TURN", avgScore, rating.strength, rating.matchesPlayed, involvedPlayerRatings = playerStrengths))
+            return Pair(unchangedPlayers, emptyList())
         }
 
-        // Reglas Especiales
-        val rulesUsed = matchPlayers.flatMap { it.playerRules ?: emptyList() }.distinct()
-        rulesUsed.forEach { ruleName ->
-            val key = "RULE_$ruleName"
-            val playersWithRule = matchPlayers.filter { it.playerRules?.contains(ruleName) == true }
-            val scores = if (game.teams != null) {
-                playersWithRule.mapNotNull { mp -> teams.find { it.teamName == mp.teamName }?.score?.toDouble() }
-            } else {
-                playersWithRule.mapNotNull { it.score?.toDouble() }
-            }
-            val avgScore = if (scores.isEmpty()) 0.0 else scores.average()
-            val rating = attributeRatings[key] ?: AttributeRating(gameId = game.id, type = "RULE", name = ruleName)
+        // 2. Calcular los Residuos Promedio por Equipo frente a sus rivales
+        val teamResiduals = MutableList(totalTeams) { 0.0 }
 
-            val playerStrengths = playersWithRule.map { playerRatings[it.playerId]?.strength ?: 1200.0 }
-            val virtualStr = rating.strength + (if (playerStrengths.isEmpty()) 1200.0 else playerStrengths.average())
-
-            participants.add(EntityData(key, ruleName, "RULE", avgScore, rating.strength, rating.matchesPlayed, involvedPlayerRatings = playerStrengths))
-        }
-
-        // Facciones / Equipos
-        if (game.teams != null) {
-            teams.forEach { mt ->
-                val key = "TEAM_${mt.teamName}"
-                val rating = attributeRatings[key] ?: AttributeRating(gameId = game.id, type = "TEAM", name = mt.teamName)
-                val teamPlayers = matchPlayers.filter { it.teamName == mt.teamName }
-                val playerStrengths = teamPlayers.map { playerRatings[it.playerId]?.strength ?: 1200.0 }
-
-                participants.add(EntityData(key, mt.teamName, "TEAM", mt.score.toDouble(), rating.strength, rating.matchesPlayed, involvedPlayerRatings = playerStrengths))
-            }
-        }
-
-        // 2. Calcular Deltas para Equipos de Jugadores (Lógica existente)
-        val allScores = activeTeams.map { it.score } + participants.map { it.score }
-        val maxScoreRaw = allScores.maxOrNull() ?: 0.0
-        val minScoreRaw = allScores.minOrNull() ?: 0.0
-        val isTie = maxScoreRaw == minScoreRaw
-        val maxScore = maxScoreRaw.coerceAtLeast(1.0)
-
-        for (i in activeTeams.indices) {
+        for (i in 0 until totalTeams) {
             val teamA = activeTeams[i]
-            var totalDelta = 0.0
-            var rivals = 0
-            val actualOutcome = if (isTie) 0.5 else (teamA.score / maxScore)
-            for (j in activeTeams.indices) {
+            var sumResidual = 0.0
+            val rivalsCount = totalTeams - 1
+
+            for (j in 0 until totalTeams) {
                 if (i == j) continue
-                totalDelta += actualOutcome - calculateExpectedOutcome(teamA.virtualStrength, activeTeams[j].virtualStrength)
-                rivals++
+                val teamB = activeTeams[j]
+                val outcomeAB = when {
+                    teamA.score > teamB.score -> 1.0
+                    teamA.score < teamB.score -> 0.0
+                    else -> 0.5
+                }
+                val expectedAB = calculateExpectedOutcome(teamA.finalTeamStrength, teamB.finalTeamStrength)
+                sumResidual += (outcomeAB - expectedAB)
             }
-            teamA.deltaPoints = totalDelta / rivals.coerceAtLeast(1)
+            teamResiduals[i] = sumResidual / rivalsCount
         }
 
-        // 3. Calcular Deltas para Atributos (Tratados como jugadores)
-        for (pA in participants) {
-            var totalDelta = 0.0
-            var rivals = 0
-            val virtualStrA = pA.baseRating + (if (pA.involvedPlayerRatings.isEmpty()) 1200.0 else pA.involvedPlayerRatings.average())
-            val actualOutcome = if (isTie) 0.5 else (pA.score / maxScore)
+        // 3. Actualizar Elo de Jugadores
+        val updatedPlayerRatings = mutableListOf<PlayerRating>()
 
-            // Compiten contra los equipos reales
-            for (teamB in activeTeams) {
-                totalDelta += actualOutcome - calculateExpectedOutcome(virtualStrA, teamB.virtualStrength)
-                rivals++
-            }
-            pA.deltaPoints = totalDelta / rivals.coerceAtLeast(1)
-        }
+        for (i in 0 until totalTeams) {
+            val team = activeTeams[i]
+            val teamResidual = teamResiduals[i]
 
-        // 4. Aplicar cambios a Jugadores
-        for (team in activeTeams) {
-            val teamRealStrengths = team.players.map { playerRatings[it.playerId]?.strength ?: 1200.0 }
-            val meanRealStrength = if (teamRealStrengths.isEmpty()) 1200.0 else teamRealStrengths.average()
+            val meanRealElo = if (team.basePlayerElos.isEmpty()) 1200.0 else team.basePlayerElos.average()
+            val safeMeanRealElo = meanRealElo.coerceAtLeast(1.0)
+
             for (mp in team.players) {
                 val currentRating = playerRatings[mp.playerId] ?: PlayerRating(playerId = mp.playerId, gameId = game.id)
-                val k = getKFactor(currentRating.matchesPlayed)
-                val teamDelta = team.deltaPoints * k
-                val playerDelta = if (teamDelta >= 0) teamDelta * (meanRealStrength / currentRating.strength) else teamDelta * (currentRating.strength / meanRealStrength)
-                updatedPlayerRatings.add(currentRating.copy(strength = currentRating.strength + playerDelta, matchesPlayed = currentRating.matchesPlayed + 1))
+                val kPlayer = getKFactor(currentRating.matchesPlayed)
+
+                val safePlayerElo = currentRating.strength.coerceAtLeast(1.0)
+
+                val rawRatio = if (teamResidual >= 0.0) {
+                    safeMeanRealElo / safePlayerElo
+                } else {
+                    safePlayerElo / safeMeanRealElo
+                }
+
+                val clampedRatio = rawRatio.coerceIn(0.25, 4.0)
+                val playerResidual = teamResidual * clampedRatio
+
+                val playerDelta = kPlayer * playerResidual
+
+                updatedPlayerRatings.add(
+                    currentRating.copy(
+                        strength = currentRating.strength + playerDelta,
+                        matchesPlayed = currentRating.matchesPlayed + 1
+                    )
+                )
             }
         }
 
-        // 5. Aplicar cambios a Atributos
-        for (p in participants) {
-            val currentRating = attributeRatings[p.id] ?: AttributeRating(gameId = game.id, type = p.type, name = p.name)
-            val k = getKFactor(currentRating.matchesPlayed)
-            val delta = p.deltaPoints * k
-            updatedAttributeRatings.add(currentRating.copy(strength = currentRating.strength + delta, matchesPlayed = currentRating.matchesPlayed + 1))
+        // 4. Actualizar Atributos (Turnos, Reglas/Roles y Facciones)
+        data class AttributeObservation(
+            val key: String,
+            val type: String,
+            val name: String,
+            val residual: Double,
+            val weight: Double
+        )
+
+        val observations = mutableListOf<AttributeObservation>()
+
+        for (i in 0 until totalTeams) {
+            val team = activeTeams[i]
+            val teamResidual = teamResiduals[i]
+
+            if (isTeamGame) {
+                val factionKey = "TEAM_${team.teamName}"
+                observations.add(
+                    AttributeObservation(
+                        key = factionKey,
+                        type = "TEAM",
+                        name = team.teamName,
+                        residual = teamResidual,
+                        weight = 1.0
+                    )
+                )
+            }
+
+            for (mp in team.players) {
+                val activeAttrsForPlayer = mutableListOf<Pair<String, Pair<String, String>>>()
+
+                mp.turn?.let { turnNum ->
+                    val turnName = "Turno $turnNum"
+                    activeAttrsForPlayer.add("TURN_$turnName" to ("TURN" to turnName))
+                }
+
+                mp.playerRules?.forEach { ruleName ->
+                    if (ruleName.isNotBlank()) {
+                        activeAttrsForPlayer.add("RULE_$ruleName" to ("RULE" to ruleName))
+                    }
+                }
+
+                val count = activeAttrsForPlayer.size
+                if (count > 0) {
+                    val weightPerAttr = 1.0 / count
+                    for ((attrKey, typeAndName) in activeAttrsForPlayer) {
+                        observations.add(
+                            AttributeObservation(
+                                key = attrKey,
+                                type = typeAndName.first,
+                                name = typeAndName.second,
+                                residual = teamResidual,
+                                weight = weightPerAttr
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val updatedAttributeRatings = mutableListOf<AttributeRating>()
+        val groupedObs = observations.groupBy { it.key }
+
+        for ((attrKey, obsList) in groupedObs) {
+            val firstObs = obsList.first()
+            val totalWeight = obsList.sumOf { it.weight }
+            val weightedAvgResidual = if (totalWeight > 0) obsList.sumOf { it.residual * it.weight } / totalWeight else 0.0
+
+            val currentRating = attributeRatings[attrKey] ?: AttributeRating(
+                gameId = game.id,
+                type = firstObs.type,
+                name = firstObs.name
+            )
+
+            val kAttr = getKFactor(currentRating.matchesPlayed)
+            val attrDelta = kAttr * weightedAvgResidual
+
+            updatedAttributeRatings.add(
+                currentRating.copy(
+                    strength = currentRating.strength + attrDelta,
+                    matchesPlayed = currentRating.matchesPlayed + 1
+                )
+            )
         }
 
         return Pair(updatedPlayerRatings, updatedAttributeRatings)

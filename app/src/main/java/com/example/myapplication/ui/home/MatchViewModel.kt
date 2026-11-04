@@ -28,30 +28,8 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
             teams.forEach { matchDao.insertMatchTeam(it) }
             players.forEach { matchDao.insertMatchPlayer(it) }
 
-            // 2. Calcular y actualizar Elo
-            val game = gameDao.getGameById(match.gameId)
-            if (game != null) {
-                val playerIds = players.map { it.playerId }.distinct()
-                val currentRatings = playerIds.associateWith { playerId ->
-                    playerDao.getRating(playerId, game.id) ?: PlayerRating(playerId = playerId, gameId = game.id)
-                }
-                
-                // Obtener ratings de atributos
-                val attributeRatingsList = gameDao.getAttributesForGame(game.id)
-                val attributeRatingsMap = attributeRatingsList.associateBy { "${it.type}_${it.name}" }
-
-                val (updatedRatings, updatedAttributes) = EloCalculator.calculateEloChanges(
-                    game, teams, players, currentRatings, attributeRatingsMap
-                )
-
-                updatedRatings.forEach {
-                    playerDao.insertRating(it)
-                }
-                
-                updatedAttributes.forEach {
-                    gameDao.insertAttributeRating(it)
-                }
-            }
+            // 2. Recalcular y actualizar Elo para este juego usando la secuencia cronológica
+            recalculateRatingsForGame(match.gameId)
         }
     }
 
@@ -64,6 +42,63 @@ class MatchViewModel(application: Application) : AndroidViewModel(application) {
             matchDao.deleteTeamsForMatch(match.id)
             matchDao.deletePlayersForMatch(match.id)
             matchDao.deleteMatch(match)
+
+            // Recalcular ratings tras eliminar la partida
+            recalculateRatingsForGame(match.gameId)
         }
+    }
+
+    private suspend fun recalculateRatingsForGame(gameId: String) {
+        val game = gameDao.getGameById(gameId) ?: return
+        val allMatchesForGame = matchDao.getAllMatchesWithDetailsAsc().filter { it.match.gameId == gameId }
+
+        playerDao.deleteRatingsForGame(gameId)
+        gameDao.deleteAttributesForGame(gameId)
+
+        val playerRatingsMap = mutableMapOf<String, PlayerRating>() // Key: playerId
+        val attributeRatingsMap = mutableMapOf<String, AttributeRating>() // Key: type_name
+
+        for (matchDetails in allMatchesForGame) {
+            val players = matchDetails.players
+            val teams = matchDetails.teams
+
+            val currentRelevantPlayerRatings = players.associate { mp ->
+                mp.playerId to (playerRatingsMap[mp.playerId] ?: PlayerRating(playerId = mp.playerId, gameId = gameId))
+            }
+
+            val currentRelevantAttributeRatings = mutableMapOf<String, AttributeRating>()
+
+            players.mapNotNull { it.turn }.distinct().forEach { turnNum ->
+                val attrKey = "TURN_Turno $turnNum"
+                attributeRatingsMap[attrKey]?.let { currentRelevantAttributeRatings[attrKey] = it }
+            }
+            players.flatMap { it.playerRules ?: emptyList() }.distinct().forEach { ruleName ->
+                val attrKey = "RULE_$ruleName"
+                attributeRatingsMap[attrKey]?.let { currentRelevantAttributeRatings[attrKey] = it }
+            }
+            teams.forEach { mt ->
+                val attrKey = "TEAM_${mt.teamName}"
+                attributeRatingsMap[attrKey]?.let { currentRelevantAttributeRatings[attrKey] = it }
+            }
+
+            val (updatedPlayerRatings, updatedAttributeRatings) = EloCalculator.calculateEloChanges(
+                game,
+                teams,
+                players,
+                currentRelevantPlayerRatings,
+                currentRelevantAttributeRatings
+            )
+
+            updatedPlayerRatings.forEach { rating ->
+                playerRatingsMap[rating.playerId] = rating
+            }
+            updatedAttributeRatings.forEach { attr ->
+                val attrKey = "${attr.type}_${attr.name}"
+                attributeRatingsMap[attrKey] = attr
+            }
+        }
+
+        playerDao.insertRatings(playerRatingsMap.values.toList())
+        gameDao.insertAttributeRatings(attributeRatingsMap.values.toList())
     }
 }

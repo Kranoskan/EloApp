@@ -182,6 +182,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
                 val currentRelevantAttributeRatings = mutableMapOf<String, AttributeRating>()
 
+                matchPlayers.mapNotNull { it.turn }.distinct().forEach { turnNum ->
+                    val attrKey = "TURN_Turno $turnNum"
+                    attributeRatingsMap[attrKey]?.let { currentRelevantAttributeRatings[attrKey] = it }
+                }
+                matchPlayers.flatMap { it.playerRules ?: emptyList() }.distinct().forEach { ruleName ->
+                    val attrKey = "RULE_$ruleName"
+                    attributeRatingsMap[attrKey]?.let { currentRelevantAttributeRatings[attrKey] = it }
+                }
+                matchTeams.forEach { mt ->
+                    val attrKey = "TEAM_${mt.teamName}"
+                    attributeRatingsMap[attrKey]?.let { currentRelevantAttributeRatings[attrKey] = it }
+                }
+
                 val (updatedPlayerRatings, updatedAttributeRatings) = EloCalculator.calculateEloChanges(
                     game,
                     matchTeams,
@@ -200,7 +213,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 updatedAttributeRatings.forEach { attr ->
-                    attributeRatingsMap[attr.id] = attr
+                    attributeRatingsMap["${attr.type}_${attr.name}"] = attr
                 }
             }
 
